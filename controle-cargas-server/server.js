@@ -14,6 +14,8 @@ const API_KEY = process.env.ANTHROPIC_API_KEY || "";
 const API_URL = process.env.ANTHROPIC_API_URL || "https://api.anthropic.com/v1/messages";
 const MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
 const SECURE = process.env.NODE_ENV === "production";
+const { lerOrdem: lerOrdemOcr } = require("./ocr");
+let ocrChain = Promise.resolve();
 
 if (ADMIN_CODE.length < 8 || TEAM_CODE.length < 6 || SESSION_SECRET.length < 24 || ADMIN_CODE === TEAM_CODE) {
   console.error("Defina ADMIN_CODE (8+), TEAM_CODE (6+, diferente do admin) e SESSION_SECRET (24+) nas variáveis de ambiente.");
@@ -117,7 +119,7 @@ function auth(req, res, next) {
 }
 const isAdmin = (req) => req.role === "admin";
 
-app.get("/api/me", auth, (req, res) => res.json({ role: req.role, ai: !!API_KEY }));
+app.get("/api/me", auth, (req, res) => res.json({ role: req.role, ai: true, mode: API_KEY ? "claude" : "ocr" }));
 
 /* ---------- dados ---------- */
 function col(req, res) {
@@ -210,7 +212,6 @@ app.get("/_blob/:id", auth, (req, res) => {
 
 /* ---------- leitura da ordem (a chave nunca sai do servidor) ---------- */
 app.post("/api/ler-ordem", auth, express.json({ limit: "20mb" }), async (req, res) => {
-  if (!API_KEY) return res.status(503).json({ code: "unavailable", error: "Leitura automática não configurada." });
   if (limited("ler:" + req.sid, 40, 3600 * 1000) || limited("ler-all", 400, 24 * 3600 * 1000)) return res.status(429).json({ code: "rate_limited", error: "Muitas leituras seguidas." });
   const imgs = (req.body && Array.isArray(req.body.images) ? req.body.images : []).slice(0, 2);
   const okTypes = ["image/png", "image/jpeg", "image/webp", "image/gif"];
@@ -220,6 +221,18 @@ app.post("/api/ler-ordem", auth, express.json({ limit: "20mb" }), async (req, re
     content.push({ type: "image", source: { type: "base64", media_type: im.type, data: im.data } });
   }
   if (!content.length) return res.status(400).json({ code: "image_rejected", error: "Sem imagem." });
+  if (!API_KEY) {
+    /* sem chave da Anthropic: OCR gratuito no próprio servidor, uma leitura por vez */
+    try {
+      const bufs = imgs.map((im) => Buffer.from(im.data, "base64"));
+      const run = ocrChain.then(() => lerOrdemOcr(bufs, path.join(DATA_DIR, "tess")));
+      ocrChain = run.catch(() => {});
+      return res.json({ data: await run });
+    } catch (e) {
+      console.error("ocr:", e && e.message);
+      return res.status(e && e.code === "no_text" ? 422 : 502).json({ code: e && e.code === "no_text" ? "invalid_json" : "upstream_error", error: "Não consegui ler a ordem." });
+    }
+  }
   content.push({ type: "text", text: ORDEM_PROMPT });
   try {
     const ctl = new AbortController();
