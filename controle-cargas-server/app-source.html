@@ -156,6 +156,8 @@ table.rt { width: 100%; border-collapse: collapse; font-variant-numeric: tabular
 .err.alert { border-radius: 6px; padding: 8px 12px; font-size: 14px; }
 details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; margin-bottom: 10px; }
 .pick { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+a.pick-link { text-decoration: none; color: inherit; }
+a.pick-link:hover { border-color: var(--accent, #1b6e3c); }
 .pick .info { min-width: 0; flex: 1 1 220px; overflow-wrap: anywhere; }
 .pick .warn { color: var(--danger); font-size: 13px; }
 .chk { display: flex; gap: 8px; align-items: center; font-size: 14px; color: var(--muted); }
@@ -658,7 +660,29 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; ma
             : h("button", { class: "btn small danger", type: "button", onclick: function () { confirmId = c.id; render(); } }, "Excluir"));
       }
     }
+    if (confirmId !== c.id) act.prepend(h("button", { class: "btn small", type: "button", onclick: function () { ordensDoContrato(c); } }, "Ordens lançadas (" + n + ")"));
     return h("article", { class: "crow" }, info, prog, act);
+  }
+
+  function ordensDoContrato(c) {
+    var lista = linkedLoads(c.id).slice().sort(function (a, b) { return String(b.data || "").localeCompare(String(a.data || "")); });
+    var itens = lista.map(function (it) {
+      var corpo = [
+        h("div", { class: "info" },
+          h("div", { class: "num" }, (it.placa ? it.placa + " · " : "") + fmtT(it.toneladas) + (it.data ? " · " + fmtDateFull(it.data) : "")),
+          h("div", { class: "meta" }, h("span", {}, it.motorista || "Motorista não informado"), it.transportadora ? h("span", {}, it.transportadora) : null,
+            it.status === "cancelada" ? h("span", { class: "tag" }, "Cancelada") : null)),
+        it.ordemId ? h("span", { class: "btn small primary" }, "Ver ordem") : h("span", { class: "muted" }, "Sem arquivo da ordem")
+      ];
+      return it.ordemId
+        ? h("a", { class: "pick pick-link", href: "/_blob/" + it.ordemId, target: "_blank", rel: "noopener noreferrer", title: it.ordemNome || "Ordem de carregamento" }, corpo)
+        : h("div", { class: "pick" }, corpo);
+    });
+    openSheet(h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-labelledby": "ord-title" },
+      h("h2", { id: "ord-title" }, "Ordens lançadas · contrato " + c.numero),
+      h("p", { class: "muted" }, (c.parte ? c.parte + " · " : "") + lista.length + (lista.length === 1 ? " carga" : " cargas") + " · " + fmtT(linkedTons(c.id)) + " de " + fmtT(c.toneladas) + ". Toque numa ordem para abrir o arquivo (PDF ou foto)."),
+      lista.length ? itens : h("div", { class: "empty" }, h("p", {}, "Nenhuma ordem lançada neste contrato ainda.")),
+      h("div", { class: "foot" }, h("button", { class: "btn", type: "button", onclick: closeSheet }, "Fechar"))));
   }
 
   function renderContratos() {
