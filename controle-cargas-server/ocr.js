@@ -15,8 +15,9 @@ function getWorker(cacheDir) {
   return workerP;
 }
 
-async function ocrImages(buffers, cacheDir) {
+async function ocrImages(buffers, cacheDir, psm) {
   const w = await getWorker(cacheDir);
+  await w.setParameters({ tessedit_pageseg_mode: String(psm || 3), preserve_interword_spaces: "1" });
   const out = [];
   for (const b of buffers) { const r = await w.recognize(b); out.push(r.data.text || ""); }
   return out.join("\n");
@@ -25,13 +26,37 @@ async function ocrImages(buffers, cacheDir) {
 const norm = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase();
 const PLACA = /\b([A-Z]{3})\s*[-.]?\s*(\d[A-Z0-9]\d{2})\b/g;
 
+const L2D = { O: "0", Q: "0", D: "0", I: "1", L: "1", Z: "2", S: "5", B: "8", G: "6", T: "7" };
+const D2L = { 0: "O", 1: "I", 2: "Z", 5: "S", 8: "B", 6: "G", 7: "T", 4: "A" };
+/* corrige confusões comuns do OCR conforme a posição: LLL N (L ou N) NN */
+function fixPlate(tok) {
+  if (tok.length !== 7) return null;
+  let out = "";
+  for (let i = 0; i < 7; i++) {
+    const ch = tok[i];
+    if (i < 3) { if (/[A-Z]/.test(ch)) out += ch; else if (D2L[ch]) out += D2L[ch]; else return null; }
+    else if (i === 4) { out += /[A-Z0-9]/.test(ch) ? ch : ""; if (out.length !== 5) return null; }
+    else { if (/\d/.test(ch)) out += ch; else if (L2D[ch]) out += L2D[ch]; else return null; }
+  }
+  return out;
+}
 function plates(text) {
   const t = norm(text).replace(/[|]/g, "I");
   const found = []; let m;
   PLACA.lastIndex = 0;
   while ((m = PLACA.exec(t))) {
     const p = m[1] + m[2];
-    if (/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(p) && found.indexOf(p) < 0) found.push({ p, i: m.index });
+    if (/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(p) && !found.some((x) => x.p === p)) found.push({ p, i: m.index });
+  }
+  if (!found.length) {
+    /* tentativa tolerante: sequências de 7 caracteres (com hífen/espaço) perto da palavra PLACA */
+    const rx = /([A-Z0-9]{3})[\s.\-]{0,2}([A-Z0-9]{4})/g;
+    while ((m = rx.exec(t))) {
+      const ctx = t.slice(Math.max(0, m.index - 40), m.index);
+      if (!/(PLACA|CAVALO|TRATOR|VEICULO|CARRETA)/.test(ctx)) continue;
+      const p = fixPlate(m[1] + m[2]);
+      if (p && !found.some((x) => x.p === p)) found.push({ p, i: m.index, aprox: true });
+    }
   }
   return found;
 }
@@ -66,6 +91,7 @@ function parseOrdem(text) {
   if (ps.length) {
     const lab = ps.find((x) => /(CAVALO|TRATOR|PLACA)/.test(T.slice(Math.max(0, x.i - 40), x.i)));
     placa = (lab || ps[0]).p;
+    if ((lab || ps[0]).aprox) avisos.push("Placa lida com correção automática de letras/números: confira.");
     if (ps.length > 1) avisos.push("Outras placas no documento: " + ps.filter((x) => x.p !== placa).map((x) => x.p).join(", ") + ".");
   } else avisos.push("Placa não encontrada.");
 
@@ -102,8 +128,16 @@ function parseOrdem(text) {
 }
 
 async function lerOrdem(buffers, cacheDir) {
-  const text = await ocrImages(buffers, cacheDir);
+  let text = await ocrImages(buffers, cacheDir, 3);
   if (!text.trim()) throw Object.assign(new Error("sem texto"), { code: "no_text" });
-  return parseOrdem(text);
+  let res = parseOrdem(text);
+  if (!res.placa) {
+    /* segunda leitura em modo "texto esparso", melhor para formulários e fotos */
+    const t2 = await ocrImages(buffers, cacheDir, 11);
+    const r2 = parseOrdem(t2 + "\n" + text);
+    if (r2.placa) res = r2;
+    else console.error("ocr: placa não encontrada. Texto lido (início):", JSON.stringify(text.slice(0, 700)));
+  }
+  return res;
 }
 module.exports = { lerOrdem, parseOrdem };
