@@ -1055,13 +1055,18 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; ma
     "Clevelândia": { contratante: "AGROMAT S/A - CLEVELANDIA", cnpj: "", cidade: "CLEVELANDIA", local: "" }
   };
   function acionarClassificador(c) {
-    var ult = liberacoes.filter(function (x) { return x.contratoId === c.id; })
-      .sort(function (a, b) { return String(b.criadoEm || "").localeCompare(String(a.criadoEm || "")); })[0];
+    var lista = liberacoes.filter(function (x) { return x.contratoId === c.id; })
+      .sort(function (a, b) { return String(b.criadoEm || "").localeCompare(String(a.criadoEm || "")); });
+    var ult = lista[0];
     var un = ult && OS_UNIDADES[ult.unidade] ? ult.unidade : "Cascavel", u = OS_UNIDADES[un];
-    var tipo = { Soja: "grãos", Milho: "grãos", Farelo: "farelo", "Óleo": "óleo" }[c.produto] || "grãos";
-    var vol = milhar(String(Math.round((Number(c.toneladas) || 0) * 1000))) + " TOTAL";
-    var prod = String(c.parte || "").toUpperCase();
+    var TIPOS = { SOJA: "grãos", MILHO: "grãos", FARELO: "farelo", "ÓLEO": "óleo" };
+    var tipoDe = function (pn) { return TIPOS[String(pn || "").toUpperCase()] || "grãos"; };
+    var volDe = function (L) { return milhar(String(Math.round((Number(L ? L.volume : c.toneladas) || 0) * 1000))) + " TOTAL"; };
+    var tipo = tipoDe(ult ? ult.produto : c.produto);
+    var vol = volDe(ult);
+    var prod = String((ult && ult.vendedor) || c.parte || "").toUpperCase();
     var F = [
+      lista.length > 1 ? ["os-lib", "Liberação de embarque", sel("os-lib", lista.map(function (L, i) { return [String(i), fmtT(L.volume) + " · " + fmtDateFull(L.data) + " · " + (L.localCarga || "")]; }), "0"), "span2"] : null,
       ["os-un", "Unidade (contratante)", sel("os-un", Object.keys(OS_UNIDADES).map(function (k) { return [k, k]; }), un), "span2"],
       ["os-contr", "Contratante", inp("os-contr", "text", u.contratante)],
       ["os-cnpj", "Filial pagadora (CNPJ)", inp("os-cnpj", "text", u.cnpj)],
@@ -1071,13 +1076,13 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; ma
       ["os-cdest", "Cidade destino", inp("os-cdest", "text", u.cidade)],
       ["os-ldest", "Local destino", inp("os-ldest", "text", u.local)],
       ["os-num", "Número do contrato", inp("os-num", "text", c.numero)],
-      ["os-prd", "Produto", inp("os-prd", "text", String(c.produto || "").toUpperCase())],
+      ["os-prd", "Produto", inp("os-prd", "text", String((ult && ult.produto) || c.produto || "").toUpperCase())],
       ["os-tipo", "Tipo de produto", inp("os-tipo", "text", tipo)],
       ["os-vol", "Volume inicial (kg)", inp("os-vol", "text", vol)],
       ["os-nf", "Troca NF", sel("os-nf", [["Sim", "Sim"], ["não", "Não"]], "Sim")],
       ["os-test", "Testes", sel("os-test", [["não", "Não"], ["Sim", "Sim"]], "não")],
       ["os-reg", "Regional", inp("os-reg", "text", "PR")]
-    ];
+    ].filter(Boolean);
     var pre = h("textarea", { id: "os-texto", rows: "16", readonly: true });
     pre.style.width = "100%"; pre.style.fontFamily = "var(--font-mono)"; pre.style.fontSize = "13px";
     var wa = h("a", { class: "btn", target: "_blank", rel: "noopener noreferrer" }, "Abrir no WhatsApp");
@@ -1103,7 +1108,7 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; ma
     var grid = h("div", { class: "grid2" }, F.map(function (f) { return fld(f[0], f[1], f[2], f[3]); }));
     var box = h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-labelledby": "os-title" },
       h("h2", { id: "os-title" }, "Acionar classificador"),
-      h("p", { class: "muted" }, "Contrato " + c.numero + (c.parte ? " · " + c.parte : "") + ". Confira os dados, copie o texto e envie ao classificador."),
+      h("p", { class: "muted" }, "Contrato " + c.numero + (c.parte ? " · " + c.parte : "") + ". " + (ult ? "Dados puxados da liberação de embarque. " : "Sem liberação neste contrato: dados do contrato. ") + "Confira, copie o texto e envie ao classificador."),
       grid, pre,
       h("div", { class: "foot" },
         h("button", { class: "btn", type: "button", onclick: closeSheet }, "Fechar"), wa,
@@ -1117,6 +1122,14 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; ma
     $("os-un").addEventListener("change", function () {
       var x = OS_UNIDADES[$("os-un").value];
       $("os-contr").value = x.contratante; $("os-cnpj").value = x.cnpj; $("os-cdest").value = x.cidade; $("os-ldest").value = x.local;
+      atualiza();
+    });
+    if ($("os-lib")) $("os-lib").addEventListener("change", function () {
+      var L = lista[Number($("os-lib").value)] || ult; if (!L) return;
+      var k = OS_UNIDADES[L.unidade] ? L.unidade : $("os-un").value, x = OS_UNIDADES[k], pv = String(L.vendedor || c.parte || "").toUpperCase();
+      $("os-un").value = k; $("os-contr").value = x.contratante; $("os-cnpj").value = x.cnpj; $("os-cdest").value = x.cidade; $("os-ldest").value = x.local;
+      $("os-prod").value = pv; $("os-orig").value = pv; $("os-cemb").value = String(L.localCarga || "").replace(/[-\s]+$/, "").toUpperCase();
+      $("os-prd").value = String(L.produto || c.produto || "").toUpperCase(); $("os-tipo").value = tipoDe(L.produto || c.produto); $("os-vol").value = volDe(L);
       atualiza();
     });
     atualiza();
