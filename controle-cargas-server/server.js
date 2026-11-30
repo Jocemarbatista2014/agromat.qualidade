@@ -30,7 +30,7 @@ CREATE TABLE IF NOT EXISTS docs (collection TEXT NOT NULL, id TEXT NOT NULL, dat
 CREATE TABLE IF NOT EXISTS assets (id TEXT PRIMARY KEY, type TEXT NOT NULL, size INTEGER NOT NULL, created TEXT NOT NULL);
 `);
 
-const COLLECTIONS = ["cargas", "contratos", "liberacoes"];
+const COLLECTIONS = ["cargas", "contratos", "liberacoes", "solicitacoes"];
 const ASSET_TYPES = { "image/png": 1, "image/jpeg": 1, "image/webp": 1, "image/gif": 1, "application/pdf": 1 };
 const ORDEM_PROMPT =
   "Você lê ordens de carregamento de soja, milho, farelo ou óleo emitidas no Brasil. As imagens anexas são páginas de UMA ordem de carregamento. " +

@@ -821,7 +821,7 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; ma
   }
 
   /* ---------- liberação de embarque ---------- */
-  var colL = null, liberacoes = [], lbSheetFor = null, pdfLibPromise = null, logoCache = null;
+  var colL = null, liberacoes = [], colS = null, solicitacoes = [], osSheetFor = null, lbSheetFor = null, pdfLibPromise = null, logoCache = null;
   var AVISO_PADRAO = "ENVIE A ORDEM NO GRUPO DE WHATSAPP PARA CONFIRMAÇÃO ANTES DE DESLOCAR O MOTORISTA PARA O PONTO DE EMBARQUE, PRECISAMOS DELA PARA O CONTROLE DE EMBARQUE.";
   var UNIDADES = {
     "Clevelândia": { comprador: "AGROMAT CLEVELANDIA - PR", descarga: "AGROMAT - CLEVELANDIA PR", mapa: "https://maps.app.goo.gl/86ZQiKHrSgR9vERBA" },
@@ -1052,7 +1052,36 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; ma
     "Cascavel": { contratante: "AGROMAT S/A - CASCAVEL", cnpj: "17.718.668/0004-14", cidade: "CASCAVEL", local: "DIP" },
     "Clevelândia": { contratante: "AGROMAT S/A - CLEVELANDIA", cnpj: "", cidade: "CLEVELANDIA", local: "" }
   };
-  function acionarClassificador(c) {
+  function acionarClassificador(c, force) {
+    var salvas = solicitacoes.filter(function (x) { return x.contratoId === c.id; })
+      .sort(function (a, b) { return String(b.atualizadoEm || b.criadoEm || "").localeCompare(String(a.atualizadoEm || a.criadoEm || "")); });
+    if (!salvas.length && !force) { osSheetFor = null; osForm(c, null, false); return; }
+    osSheetFor = c.id;
+    var itens = salvas.map(function (S) {
+      var K = S.campos || {}, cfm = false;
+      var del = h("button", { class: "btn small danger", type: "button" }, "Excluir");
+      del.addEventListener("click", async function () {
+        if (!cfm) { cfm = true; del.textContent = "Confirmar exclusão"; return; }
+        if (busy) return;
+        busy = true;
+        try { await colS.doc(S.id).delete(); } catch (e) { fail(e); } finally { busy = false; }
+      });
+      return h("div", { class: "pick" },
+        h("div", { class: "info" },
+          h("div", { class: "num" }, (K["os-vol"] || "") + " · " + fmtDateFull(String(S.criadoEm || "").slice(0, 10))),
+          h("div", { class: "meta" }, h("span", {}, K["os-prod"] || "Produtor não informado"), h("span", {}, "→ " + (K["os-cdest"] || "")))),
+        h("div", { class: "actions" },
+          h("button", { class: "btn small primary", type: "button", onclick: function () { osSheetFor = null; osForm(c, S, true); } }, "Abrir / editar"), del));
+    });
+    openSheet(h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-labelledby": "osl-title" },
+      h("h2", { id: "osl-title" }, "Solicitações de OS salvas"),
+      h("p", { class: "muted" }, "Contrato " + c.numero + (c.parte ? " · " + c.parte : "")),
+      itens.length ? itens : h("p", { class: "muted" }, "Atualizando a lista…"),
+      h("div", { class: "foot" },
+        h("button", { class: "btn", type: "button", onclick: function () { osSheetFor = null; closeSheet(); } }, "Fechar"),
+        h("button", { class: "btn primary", type: "button", onclick: function () { osSheetFor = null; osForm(c, null, true); } }, "Nova solicitação"))));
+  }
+  function osForm(c, saved, hasList) {
     var lista = liberacoes.filter(function (x) { return x.contratoId === c.id; })
       .sort(function (a, b) { return String(b.criadoEm || "").localeCompare(String(a.criadoEm || "")); });
     var ult = lista[0];
@@ -1103,20 +1132,34 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; ma
         "13 Regional: " + v("os-reg")].join("\n");
     }
     function atualiza() { var t = texto(); pre.value = t; wa.href = "https://wa.me/?text=" + encodeURIComponent(t); }
+    var campoIds = F.map(function (f) { return f[0]; });
+    var savedId = saved ? saved.id : null;
+    async function salvarOs() {
+      if (!colS) return;
+      var campos = {}; campoIds.forEach(function (id) { var e = $(id); if (e) campos[id] = e.value.trim(); });
+      var d = { contratoId: c.id, criadoEm: saved && saved.criadoEm ? saved.criadoEm : new Date().toISOString(), atualizadoEm: new Date().toISOString(), campos: campos, texto: pre.value };
+      var btn = $("os-save"); btn.disabled = true;
+      var ok = await saveDoc(savedId ? colS.doc(savedId) : colS.doc(), d);
+      btn.disabled = false;
+      if (ok) { toast(savedId ? "Solicitação atualizada." : "Solicitação salva."); acionarClassificador(c, true); }
+      else toast("Não foi possível salvar. Tente de novo.");
+    }
     var grid = h("div", { class: "grid2" }, F.map(function (f) { return fld(f[0], f[1], f[2], f[3]); }));
     var box = h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-labelledby": "os-title" },
       h("h2", { id: "os-title" }, "Acionar classificador"),
       h("p", { class: "muted" }, "Contrato " + c.numero + (c.parte ? " · " + c.parte : "") + ". " + (ult ? "Dados puxados da liberação de embarque. " : "Sem liberação neste contrato: dados do contrato. ") + "Confira, copie o texto e envie ao classificador."),
       grid, pre,
       h("div", { class: "foot" },
-        h("button", { class: "btn", type: "button", onclick: closeSheet }, "Fechar"), wa,
-        h("button", { class: "btn primary", type: "button", onclick: async function () {
+        h("button", { class: "btn", type: "button", onclick: function () { if (hasList) acionarClassificador(c); else closeSheet(); } }, hasList ? "Voltar" : "Fechar"), wa,
+        h("button", { class: "btn primary", type: "button", id: "os-save", onclick: salvarOs }, saved ? "Salvar alterações" : "Salvar"),
+        h("button", { class: "btn", type: "button", onclick: async function () {
           var t = pre.value;
           try { await navigator.clipboard.writeText(t); toast("Texto copiado."); }
           catch (e) { pre.focus(); pre.select(); toast("Selecione e copie o texto."); }
         } }, "Copiar texto")));
     box.addEventListener("input", atualiza); box.addEventListener("change", atualiza);
     openSheet(box);
+    if (saved && saved.campos) { campoIds.forEach(function (id) { var e = $(id); if (e && saved.campos[id] != null) e.value = saved.campos[id]; }); }
     $("os-un").addEventListener("change", function () {
       var x = OS_UNIDADES[$("os-un").value];
       $("os-contr").value = x.contratante; $("os-cnpj").value = x.cnpj; $("os-cdest").value = x.cidade; $("os-ldest").value = x.local;
@@ -1408,7 +1451,7 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; ma
     if (!db) { noDb = true; render(); return; }
     try { var can = user ? await user.can("data.write") : null; canWrite = can !== false; } catch (e) { canWrite = true; }
     try { isEditor = user ? (await user.canEdit()) !== false : true; } catch (e) { isEditor = true; }
-    col = db.collection("cargas"); colC = db.collection("contratos"); colL = db.collection("liberacoes");
+    col = db.collection("cargas"); colC = db.collection("contratos"); colL = db.collection("liberacoes"); colS = db.collection("solicitacoes");
     col.orderBy("data", "desc").onSnapshot(function (snap) {
       items = snap.docs.map(function (d) { return Object.assign({ id: d.id }, d.data()); });
       loaded = true; render();
@@ -1421,6 +1464,10 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; ma
       liberacoes = snap.docs.map(function (d) { return Object.assign({ id: d.id }, d.data()); });
       render();
       if (lbSheetFor) { var cc = contratoById(lbSheetFor); if (cc) liberarEmbarque(cc); }
+    }, function () {});
+    colS.onSnapshot(function (snap) {
+      solicitacoes = snap.docs.map(function (d) { return Object.assign({ id: d.id }, d.data()); });
+      if (osSheetFor) { var oc = contratoById(osSheetFor); if (oc) acionarClassificador(oc); }
     }, function () {});
   })();
 })();
