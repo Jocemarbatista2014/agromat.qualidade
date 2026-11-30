@@ -971,6 +971,7 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; ma
           h("div", { class: "num" }, fmtT(L.volume) + " · " + fmtDateFull(L.data)),
           h("div", { class: "meta" }, h("span", {}, L.localCarga || "Local não informado"), h("span", {}, "→ " + (L.localDescarga || "")))),
         h("div", { class: "actions" }, dl,
+          h("button", { class: "btn small", type: "button", onclick: function () { liberacaoForm(c, L, L.id); } }, "Editar"),
           h("button", { class: "btn small", type: "button", onclick: function () { liberacaoForm(c, L); } }, "Duplicar"), del));
     });
     openSheet(h("div", { class: "sheet", role: "dialog", "aria-modal": "true", "aria-labelledby": "lb-title" },
@@ -983,16 +984,17 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; ma
         h("button", { class: "btn primary", type: "button", onclick: function () { liberacaoForm(c, null); } }, "Nova liberação"))));
   }
 
-  function liberacaoForm(c, base) {
+  function liberacaoForm(c, base, editId) {
     lbSheetFor = null;
     var b = base || {};
+    var outros = editId ? sum(liberacoes.filter(function (x) { return x.contratoId === c.id && x.id !== editId; }), function (x) { return x.volume; }) : liberadoTons(c.id);
     var un = b.unidade || "Clevelândia";
     var err = h("div", { class: "err" }), aviso = h("div", { class: "warnbox", hidden: true });
     var unSel = sel("lb-un", Object.keys(UNIDADES).map(function (k) { return [k, k]; }), un);
     var ta = function (id, val, rows) { return h("textarea", { id: id, rows: rows || 2 }, val || ""); };
     var form = h("form", { class: "sheet", novalidate: true, role: "dialog", "aria-modal": "true", "aria-labelledby": "lf-title" },
-      h("h2", { id: "lf-title" }, "Nova liberação · contrato " + c.numero),
-      h("p", { class: "muted" }, "Saldo do contrato " + fmtT(saldo(c)) + " · já liberado " + fmtT(liberadoTons(c.id))),
+      h("h2", { id: "lf-title" }, (editId ? "Editar liberação · contrato " : "Nova liberação · contrato ") + c.numero),
+      h("p", { class: "muted" }, "Saldo do contrato " + fmtT(saldo(c)) + " · já liberado " + fmtT(outros) + (editId ? " (sem esta liberação)" : "")),
       h("div", { class: "grid2" },
         fld("lb-vol", "Volume total liberado (toneladas)", inp("lb-vol", "number", b.volume, { min: "0", step: "0.001", inputmode: "decimal" })),
         fld("lb-frete", "Frete empresa (R$ por tonelada)", inp("lb-frete", "number", b.frete != null ? b.frete : (c.frete > 0 ? c.frete : ""), { min: "0", step: "0.01", inputmode: "decimal" })),
@@ -1014,7 +1016,7 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; ma
       aviso, err,
       h("div", { class: "foot" },
         h("button", { class: "btn", type: "button", onclick: function () { liberarEmbarque(c); } }, "Voltar"),
-        h("button", { class: "btn primary", type: "submit", id: "lb-save" }, "Salvar liberação")));
+        h("button", { class: "btn primary", type: "submit", id: "lb-save" }, editId ? "Salvar alterações" : "Salvar liberação")));
     unSel.addEventListener("change", function () {
       var u = UNIDADES[unSel.value];
       $("lb-comp").value = u.comprador; $("lb-desc").value = u.descarga; $("lb-mapad").value = u.mapa;
@@ -1025,13 +1027,13 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; ma
       var vol = parseFloat($("lb-vol").value), frete = parseFloat($("lb-frete").value);
       if (!(vol > 0)) { err.textContent = "Informe o volume liberado."; return; }
       if (!g("lb-carga")) { err.textContent = "Informe o local de carregamento."; return; }
-      if (!avisado && liberadoTons(c.id) + vol > (Number(c.toneladas) || 0)) {
+      if (!avisado && outros + vol > (Number(c.toneladas) || 0)) {
         avisado = true; aviso.hidden = false;
         aviso.textContent = "Com essa liberação o total liberado passa do contratado (" + fmtT(c.toneladas) + "). Toque em Salvar liberação de novo para manter.";
         return;
       }
       var d = {
-        contratoId: c.id, data: ymd(), criadoEm: new Date().toISOString(), unidade: unSel.value,
+        contratoId: c.id, data: editId ? (b.data || ymd()) : ymd(), criadoEm: editId ? (b.criadoEm || new Date().toISOString()) : new Date().toISOString(), unidade: unSel.value,
         localCarga: g("lb-carga"), vendedor: g("lb-vend"), mapaCarga: g("lb-mapac"), comprador: g("lb-comp"),
         localDescarga: g("lb-desc"), mapaDescarga: g("lb-mapad"), frete: frete > 0 ? frete : 0,
         produto: $("lb-prod").value.toUpperCase(), pesoQualidade: $("lb-pq").value, volume: vol,
@@ -1039,8 +1041,8 @@ details.more summary { cursor: pointer; color: var(--muted); font-size: 14px; ma
         emailsOrdens: g("lb-emails"), emailFrete: g("lb-emailf")
       };
       $("lb-save").disabled = true; err.textContent = "";
-      var ok = colL ? await saveDoc(colL.doc(), d) : false;
-      if (ok) { toast("Liberação salva."); liberarEmbarque(c); }
+      var ok = colL ? await saveDoc(editId ? colL.doc(editId) : colL.doc(), d) : false;
+      if (ok) { toast(editId ? "Liberação atualizada." : "Liberação salva."); liberarEmbarque(c); }
       else { $("lb-save").disabled = false; err.textContent = "Não foi possível salvar. Tente de novo."; }
     });
     openSheet(form);
